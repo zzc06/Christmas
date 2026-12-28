@@ -79,6 +79,7 @@ dialog::backdrop { background: #04101acc; }
 /* 恭喜動畫 */
 .scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .scene svg { position: absolute; overflow: visible; }
+#fireworks { position: absolute; inset: 0; width: 100%; height: 100%; }
 .hill { left: -10%; right: -10%; bottom: -70px; height: 150px; position: absolute; background: #e6f0ef; border-radius: 50% 50% 0 0; }
 .tree { left: 3vw; bottom: 30px; width: min(25vw, 330px); transform-origin: 50% 100%; animation: grow .9s .15s cubic-bezier(.2, 1.5, .4, 1) backwards; }
 .tree.back { left: auto; right: 1vw; bottom: 45px; width: min(13vw, 170px); animation-delay: .5s; }
@@ -159,6 +160,7 @@ dialog :focus-visible { outline-color: var(--red); }
 </main>
 <dialog id="result" aria-labelledby="winner">
   <div class="scene" aria-hidden="true">
+    <canvas id="fireworks"></canvas>
     <div class="hill"></div>
     <div class="sleigh"><svg viewBox="0 0 560 180">
       <defs><g id="deer" stroke-linecap="round" fill="none">
@@ -344,7 +346,7 @@ function spin() {
     $("left").textContent = remaining;
     $("again").hidden = !remaining;
     $("result").showModal();
-    playMusic(); burst();
+    playMusic(); burst(); startFireworks();
   })(start);
 }
 
@@ -365,7 +367,9 @@ function note(freq, delay, length, volume, out = ac && ac.destination) {
     o.start(t); o.stop(t + length);
   });
 }
-// 兩首傳統聖誕歌接續播放，約 27 秒。格式：音名+八度:拍數
+// 兩首傳統聖誕歌接續播放，約 58 秒。格式：音名+八度:拍數
+const WISH = "G4:1 C5:1 C5:.5 D5:.5 C5:.5 B4:.5 A4:1 A4:1 A4:1 D5:1 D5:.5 E5:.5 D5:.5 C5:.5 B4:1 G4:1 G4:1 E5:1 E5:.5 F5:.5 E5:.5 D5:.5 C5:1 A4:1 G4:.5 G4:.5 A4:1 D5:1 B4:1";
+const TIDINGS = "G4:1 C5:1 C5:1 C5:1 B4:2 B4:1 C5:1 B4:1 A4:1 G4:2 D5:1 E5:1 D5:1 C5:1 G5:1 G4:1 G4:.5 G4:.5 A4:1 D5:1 B4:1";
 const TUNES = [
   { // Jingle Bells 副歌
     beat: .28, bar: 4,
@@ -375,8 +379,9 @@ const TUNES = [
   },
   { // We Wish You a Merry Christmas
     beat: .33, bar: 3, pickup: 1,
-    melody: "G4:1 C5:1 C5:.5 D5:.5 C5:.5 B4:.5 A4:1 A4:1 A4:1 D5:1 D5:.5 E5:.5 D5:.5 C5:.5 B4:1 G4:1 G4:1 E5:1 E5:.5 F5:.5 E5:.5 D5:.5 C5:1 A4:1 G4:.5 G4:.5 A4:1 D5:1 B4:1 C5:3",
-    chords: "C F D G E F G C"
+    // 主歌、副歌（Good tidings we bring）、主歌、副歌、主歌
+    melody: [WISH, TIDINGS, WISH, TIDINGS, WISH].join(" C5:2 ") + " C5:4",
+    chords: "C F D G E F G C C G F G C C G C C F D G E F G C C G F G C C G C C F D G E F G C"
   }
 ];
 const CHORDS = { C: "C3 E4 G4", F: "F3 F4 A4", G: "G3 D4 G4", D: "D3 F4 A4", E: "E3 E4 B4" };
@@ -422,6 +427,65 @@ function stopMusic() {
   const old = song; song = null;
   old.gain.setTargetAtTime(0, ac.currentTime, .15);
   setTimeout(() => old.disconnect(), 1000);
+}
+
+/* ---------- 煙火（卡片開著時持續施放） ---------- */
+const FIRE = ["#ffd76b", "#ff6b5e", "#8df0a0", "#8fe3ff", "#ffffff", "#ff9ecb"];
+let fireRun = 0;
+function startFireworks() {
+  if (calm) return;
+  const run = ++fireRun, canvas = $("fireworks"), c = canvas.getContext("2d");
+  let rockets = [], sparks = [], last = performance.now(), next = 0, shots = 0;
+  function launch(W, H) {
+    // 避開中央卡片：寬螢幕放左右兩側，手機放卡片上下方
+    const wide = W > 820, left = shots++ % 2;
+    const x = W * (wide ? (left ? .05 : .73) + Math.random() * .22 : .12 + Math.random() * .76);
+    const y = H * (wide ? .12 + Math.random() * .3 : left ? .07 + Math.random() * .1 : .62 + Math.random() * .08);
+    rockets.push({ x, y, from: H, t: 0, color: FIRE[Math.floor(Math.random() * FIRE.length)] });
+  }
+  function explode({ x, y, color }, W) {
+    const ring = Math.random() < .35, second = FIRE[Math.floor(Math.random() * FIRE.length)];
+    const power = Math.min(260, 130 + W * .11) * (.8 + Math.random() * .4);
+    for (let i = 0; i < 90; i++) {
+      const a = i / 90 * TAU, v = power * (ring ? (i % 2 ? 1 : .55) : Math.sqrt(Math.random()));
+      sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 1.2 + Math.random() * .8, color: i % 2 ? color : second });
+    }
+  }
+  function frame(now) {
+    if (run !== fireRun || !$("result").open) return c.clearRect(0, 0, canvas.width, canvas.height);
+    const dt = Math.min(.04, Math.max(0, (now - last) / 1000)), W = innerWidth, H = innerHeight;
+    last = now;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    if ((next -= dt) <= 0) {
+      launch(W, H);
+      next = shots < 6 ? .22 : .5 + Math.random() * .6; // 開場先來一輪連發
+    }
+    c.clearRect(0, 0, W, H);
+    c.globalCompositeOperation = "lighter";
+    c.lineCap = "round";
+    rockets = rockets.filter(r => {
+      r.t += dt / .8;
+      if (r.t >= 1) { explode(r, W); return false; }
+      const at = t => r.from + (r.y - r.from) * (1 - (1 - t) ** 2);
+      c.strokeStyle = r.color; c.lineWidth = 3; c.globalAlpha = .9;
+      c.beginPath(); c.moveTo(r.x, at(r.t)); c.lineTo(r.x, at(Math.max(0, r.t - .1))); c.stroke();
+      return true;
+    });
+    c.lineWidth = 2.6;
+    sparks = sparks.filter(s => {
+      if ((s.age += dt) >= s.life) return false;
+      const drag = Math.exp(-1.7 * dt);
+      s.vx *= drag; s.vy = s.vy * drag + 70 * dt;
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      c.globalAlpha = Math.min(1, (1 - s.age / s.life) * 1.6);
+      c.strokeStyle = s.color;
+      c.beginPath(); c.moveTo(s.x, s.y); c.lineTo(s.x - s.vx * .09, s.y - s.vy * .09); c.stroke();
+      return true;
+    });
+    c.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
 }
 
 /* ---------- 彩紙 ---------- */
@@ -494,8 +558,8 @@ if (!calm) snowLoop();
 
 /* ---------- 操作 ---------- */
 $("spin").onclick = spin;
-$("again").onclick = () => { $("result").close(); spin(); };
-$("close").onclick = () => $("result").close();
+$("again").onclick = () => { stopMusic(); $("result").close(); spin(); };
+$("close").onclick = () => { stopMusic(); $("result").close(); };
 $("result").addEventListener("close", () => { stopMusic(); if (!spinning) refresh(); });
 $("reset").onclick = () => {
   if (history.length && !confirm("要清空抽籤結果，讓所有人回到輪盤嗎？")) return;
